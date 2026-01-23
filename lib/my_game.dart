@@ -17,7 +17,6 @@ import 'components/pickup.dart';
 import 'components/shoot_button.dart';
 import 'components/star.dart';
 import 'services/room_manager.dart';
-import 'services/genlayer_service.dart';
 
 class MyGame extends FlameGame with HasKeyboardHandlerComponents , HasCollisionDetection{
   late Player player;
@@ -30,17 +29,11 @@ class MyGame extends FlameGame with HasKeyboardHandlerComponents , HasCollisionD
   late TextComponent _scoreDisplay;
   late final AudioManager audioManager;
 
-  // Multiplayer properties
   bool isMultiplayer = false;
   String? roomId;
   String? playerId;
   String? playerName;
   final RoomManager _roomManager = RoomManager();
-
-  // Wallet properties
-  GenLayerService? genLayerService;
-  String? walletAddress;
-  bool isWalletConnected = false;
 
   MyGame();
 
@@ -61,66 +54,8 @@ class MyGame extends FlameGame with HasKeyboardHandlerComponents , HasCollisionD
       startGame();
     }
 
-    // Show wallet button overlay
-    overlays.add('WalletButton');
-
     return super.onLoad();
   }
-
-  // ============================================
-  // WALLET CONNECTION
-  // ============================================
-
-
-  String _generatePrivateKey() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
-    return '0x${bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
-  }
-
-  /// Connect wallet with auto-generated key
-  Future<void> connectWallet() async {
-    try {
-      print('🔐 Generating new wallet...');
-
-      // Generate random private key
-      final privateKey = _generatePrivateKey();
-
-      // Initialize GenLayer service
-      genLayerService = GenLayerService(
-        privateKey: privateKey,
-      );
-
-      // Set your deployed contract address here
-      // TODO: Replace with your actual contract address after deployment
-      genLayerService!.contractAddress = '0x86Cd41bD20FE44a1f2b8FF41DffdDdb26F1B77Df';
-
-      // Test connection
-      final connected = await genLayerService!.testConnection();
-
-      if (connected) {
-        // Get wallet address
-        walletAddress = await genLayerService!.getPlayerAddress();
-        isWalletConnected = true;
-
-        print('✅ Wallet connected: $walletAddress');
-
-        // Update overlay to show connected state
-        overlays.remove('WalletButton');
-        overlays.add('WalletButton');
-      } else {
-        print('❌ Failed to connect to GenLayer');
-        print('💡 Make sure GenLayer Studio is running: genlayer up');
-      }
-    } catch (e) {
-      print('❌ Wallet connection error: $e');
-      print('💡 Check if GenLayer Studio is running at localhost:9151');
-    }
-  }
-
-  // ============================================
-  // GAME SETUP
-  // ============================================
 
   void startGame() async{
     await _createJoystick();
@@ -215,16 +150,6 @@ class MyGame extends FlameGame with HasKeyboardHandlerComponents , HasCollisionD
     add(_scoreDisplay);
   }
 
-  void _createStars() {
-    for (int i = 0; i < 50; i++) {
-      add(Star()..priority = -10);
-    }
-  }
-
-  // ============================================
-  // GAME LOGIC
-  // ============================================
-
   void incrementScore(int amount) {
     _score += amount;
     _scoreDisplay.text = _score.toString();
@@ -250,29 +175,36 @@ class MyGame extends FlameGame with HasKeyboardHandlerComponents , HasCollisionD
     }
   }
 
+  void _createStars() {
+    for (int i = 0; i < 50; i++) {
+      add(Star()..priority = -10);
+    }
+  }
+
   void playerDied() {
-    print('🟢 playerDied called');
-    print('🟢 Current overlays: ${overlays.activeOverlays}');
+    print('🟢 playerDied called'); // DEBUG
+    print('🟢 Current overlays: ${overlays.activeOverlays}'); // DEBUG
 
     // Stop spawning asteroids and pickups
     _asteroidSpawner.timer.stop();
     _pickupSpawner.timer.stop();
 
-    print('🟢 Engine paused');
+    //pauseEngine(); // Pause the game
+    print('🟢 Engine paused'); // DEBUG
 
     if (!isMultiplayer) {
       overlays.add('GameOver');
-      print('🟢 GameOver overlay added');
+      print('🟢 GameOver overlay added'); // DEBUG
     } else {
-      // For multiplayer, trigger the overlay
+      // For multiplayer, just trigger the overlay to notify the screen
       overlays.add('GameOver');
     }
 
-    print('🟢 Overlays after add: ${overlays.activeOverlays}');
+    print('🟢 Overlays after add: ${overlays.activeOverlays}'); // DEBUG
   }
 
   void restartGame() {
-    print('🟡 restartGame called');
+    print('🟡 restartGame called'); // DEBUG
 
     // Remove the overlay
     overlays.remove('GameOver');

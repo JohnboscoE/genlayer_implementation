@@ -1,54 +1,74 @@
-# contracts/space_shooter_game.py
-# GenLayer Intelligent Contract for Space Shooter Game with AI Evaluation
+# v0.1.0
+# { "Depends": "py-genlayer:latest" }
 
 from genlayer import *
+import json
+import typing
+
 
 class SpaceShooterGame(gl.Contract):
     """
-    Intelligent Contract for managing Space Shooter multiplayer games
-    with AI-powered performance evaluation and XP distribution
+    Intelligent Contract for Space Shooter multiplayer game
+    with AI-powered performance evaluation
     """
 
-    # Storage
-    game_sessions: dict  # game_id -> GameSession
-    player_stats: dict   # player_address -> PlayerProfile
-    weekly_leaderboard: dict  # week_number -> list of scores
-    disputes: dict       # dispute_id -> DisputeRecord
+    # Store as JSON strings to avoid complex type requirements
+    game_sessions_json: str
+    player_stats_json: str
+    disputes_json: str
 
     def __init__(self):
-        self.game_sessions = {}
-        self.player_stats = {}
-        self.weekly_leaderboard = {}
-        self.disputes = {}
+        """Initialize the Space Shooter game contract"""
+        self.game_sessions_json = json.dumps({})
+        self.player_stats_json = json.dumps({})
+        self.disputes_json = json.dumps({})
 
-    # ============================================
-    # GAME SESSION MANAGEMENT
-    # ============================================
+    def _get_sessions(self) -> dict:
+        return json.loads(self.game_sessions_json)
 
-    def create_game_session(self, room_name: str, max_players: int = 20) -> str:
+    def _save_sessions(self, sessions: dict):
+        self.game_sessions_json = json.dumps(sessions)
+
+    def _get_stats(self) -> dict:
+        return json.loads(self.player_stats_json)
+
+    def _save_stats(self, stats: dict):
+        self.player_stats_json = json.dumps(stats)
+
+    def _get_disputes(self) -> dict:
+        return json.loads(self.disputes_json)
+
+    def _save_disputes(self, disputes: dict):
+        self.disputes_json = json.dumps(disputes)
+
+    @gl.public.write
+    def create_game_session(self, room_name: str, max_players: int) -> str:
         """Create a new multiplayer game session"""
-        game_id = f"game_{len(self.game_sessions)}"
+        sessions = self._get_sessions()
+        game_id = f"game_{len(sessions)}"
 
-        self.game_sessions[game_id] = {
+        sessions[game_id] = {
             'id': game_id,
             'room_name': room_name,
             'host': gl.msg_sender,
             'players': [],
             'max_players': max_players,
-            'status': 'waiting',  # waiting, playing, finished
-            'start_time': 0,
-            'end_time': 0,
+            'status': 'waiting',
             'results': {}
         }
 
+        self._save_sessions(sessions)
         return game_id
 
+    @gl.public.write
     def join_game_session(self, game_id: str, player_name: str) -> bool:
         """Join an existing game session"""
-        if game_id not in self.game_sessions:
+        sessions = self._get_sessions()
+
+        if game_id not in sessions:
             return False
 
-        session = self.game_sessions[game_id]
+        session = sessions[game_id]
 
         if session['status'] != 'waiting':
             return False
@@ -56,65 +76,58 @@ class SpaceShooterGame(gl.Contract):
         if len(session['players']) >= session['max_players']:
             return False
 
-        player_data = {
+        session['players'].append({
             'address': gl.msg_sender,
             'name': player_name,
-            'score': 0,
-            'is_alive': True
-        }
+            'score': 0
+        })
 
-        session['players'].append(player_data)
+        self._save_sessions(sessions)
         return True
 
+    @gl.public.write
     def start_game(self, game_id: str) -> bool:
         """Start the game (host only)"""
-        if game_id not in self.game_sessions:
+        sessions = self._get_sessions()
+
+        if game_id not in sessions:
             return False
 
-        session = self.game_sessions[game_id]
+        session = sessions[game_id]
 
         if gl.msg_sender != session['host']:
             return False
 
-        if session['status'] != 'waiting':
-            return False
-
         session['status'] = 'playing'
-        session['start_time'] = gl.block.number
+        self._save_sessions(sessions)
         return True
 
-    # ============================================
-    # AI PERFORMANCE EVALUATION
-    # ============================================
+    @gl.public.write
+    def submit_game_results(self, game_id: str, player_stats: dict) -> dict:
+        """Submit game results and get AI evaluation"""
 
-    def submit_game_results(
-        self,
-        game_id: str,
-        player_stats: dict  # {shots_fired, accuracy, survival_time, etc.}
-    ) -> dict:
-        """
-        Submit game results and get AI evaluation
-        Uses GenLayer's AI consensus to evaluate performance
-        """
-        if game_id not in self.game_sessions:
+        sessions = self._get_sessions()
+
+        if game_id not in sessions:
             return {'success': False, 'error': 'Game not found'}
 
-        session = self.game_sessions[game_id]
+        score = player_stats.get('score', 0)
+        accuracy = player_stats.get('accuracy', 0)
+        survival_time = player_stats.get('survival_time', 0)
+        asteroids = player_stats.get('asteroids_destroyed', 0)
+        damage = player_stats.get('damage_taken', 0)
 
-        # Non-deterministic AI evaluation block
-        def evaluate_performance():
-            prompt = f"""
-Evaluate this space shooter player's performance:
+        def evaluate_performance() -> typing.Any:
+            """AI evaluates player performance"""
+
+            prompt = f"""Evaluate this space shooter player's performance:
 
 Statistics:
-- Final Score: {player_stats['score']}
-- Shots Fired: {player_stats['shots_fired']}
-- Accuracy: {player_stats['accuracy']}%
-- Survival Time: {player_stats['survival_time']}s
-- Asteroids Destroyed: {player_stats['asteroids_destroyed']}
-- Pickups Collected: {player_stats['pickups_collected']}
-- Damage Taken: {player_stats['damage_taken']}
-- Close Calls: {player_stats['close_calls']}
+- Final Score: {score}
+- Accuracy: {accuracy}%
+- Survival Time: {survival_time} seconds
+- Asteroids Destroyed: {asteroids}
+- Damage Taken: {damage}
 
 Rate the player on these metrics (0-100):
 1. Aggression: How offensive was their playstyle?
@@ -126,47 +139,59 @@ Rate the player on these metrics (0-100):
 Also determine:
 - Overall playstyle category: "Aggressive", "Defensive", "Balanced", "Strategic", or "Chaotic"
 - Bonus XP (0-100): Reward for exceptional play
+- Brief assessment (2-3 sentences)
 
-Return ONLY a valid JSON object with this exact structure:
+Respond with the following JSON format:
 {{
-  "aggression": 75,
-  "defense": 60,
-  "efficiency": 80,
-  "creativity": 45,
-  "clutch_factor": 90,
-  "style_category": "Aggressive",
-  "bonus_xp": 65,
-  "assessment": "2-3 sentence performance summary"
+    "aggression": 75,
+    "defense": 60,
+    "efficiency": 80,
+    "creativity": 45,
+    "clutch_factor": 90,
+    "style_category": "Aggressive",
+    "bonus_xp": 65,
+    "assessment": "Strong offensive play with high accuracy"
 }}
+
+It is mandatory that you respond only using the JSON format above,
+nothing else. Don't include any other words or characters,
+your output must be only JSON without any formatting prefix or suffix.
+This result should be perfectly parsable by a JSON parser without errors.
 """
 
-            # Use GenLayer's AI prompt execution
-            ai_response = gl.exec_prompt(prompt)
-
-            # Parse JSON response (GenLayer AI returns structured data)
-            import json
-            return json.loads(ai_response)
+            result = gl.nondet.exec_prompt(prompt).replace("```json", "").replace("```", "")
+            return json.loads(result)
 
         # Use equivalence principle for AI consensus
-        # Multiple validators will run this and reach consensus
-        ai_eval = gl.eq_principle_llm_call(evaluate_performance)
+        ai_eval = gl.eq_principle.strict_eq(evaluate_performance)
 
         # Calculate total XP
-        base_xp = player_stats['score']
-        style_bonus = ai_eval['bonus_xp']
-        rank_bonus = self._calculate_rank_bonus(game_id, gl.msg_sender)
-        total_xp = base_xp + style_bonus + rank_bonus
+        base_xp = score
+        style_bonus = ai_eval.get('bonus_xp', 0)
+        total_xp = base_xp + style_bonus
 
         # Store results
-        session['results'][gl.msg_sender] = {
+        sessions[game_id]['results'][gl.msg_sender] = {
             'stats': player_stats,
             'ai_evaluation': ai_eval,
-            'xp_earned': total_xp,
-            'timestamp': gl.block.number
+            'xp_earned': total_xp
         }
+        self._save_sessions(sessions)
 
         # Update player profile
-        self._update_player_profile(gl.msg_sender, player_stats, total_xp)
+        stats = self._get_stats()
+        if gl.msg_sender not in stats:
+            stats[gl.msg_sender] = {
+                'total_xp': 0,
+                'games_played': 0,
+                'best_score': 0
+            }
+
+        profile = stats[gl.msg_sender]
+        profile['total_xp'] = profile['total_xp'] + total_xp
+        profile['games_played'] = profile['games_played'] + 1
+        profile['best_score'] = max(profile['best_score'], score)
+        self._save_stats(stats)
 
         return {
             'success': True,
@@ -174,154 +199,133 @@ Return ONLY a valid JSON object with this exact structure:
             'xp_earned': total_xp
         }
 
-    # ============================================
-    # CHALLENGE VALIDATION
-    # ============================================
+    @gl.public.write
+    def validate_challenge(self, challenge_desc: str, stats: dict) -> dict:
+        """Validate challenge completion using AI"""
 
-    def validate_challenge_completion(
-        self,
-        game_id: str,
-        challenge_description: str,
-        player_stats: dict,
-        event_log: list
-    ) -> dict:
-        """
-        Use AI to validate if player completed a natural language challenge
-        """
+        stats_json = json.dumps(stats)
 
-        def check_challenge():
-            prompt = f"""
-Validate if the player completed this challenge:
+        def ai_validate_challenge() -> typing.Any:
+            """AI validates if challenge was completed"""
 
-CHALLENGE: "{challenge_description}"
+            prompt = f"""Validate if the player completed this challenge:
 
-Player Performance:
-{json.dumps(player_stats, indent=2)}
+CHALLENGE: "{challenge_desc}"
 
-Recent Game Events (last 50):
-{json.dumps(event_log[:50], indent=2)}
+Player Statistics:
+{stats_json}
 
-Did the player genuinely complete this challenge?
-Consider the challenge description and verify against the actual data.
+Did the player genuinely complete this challenge based on the data?
 
-Return ONLY a valid JSON object:
+Respond with the following JSON format:
 {{
-  "completed": true/false,
-  "confidence": 0.95,
-  "reasoning": "Detailed explanation",
-  "suspicious_activity": false
+    "completed": true,
+    "confidence": 0.95,
+    "reasoning": "Detailed explanation of why the challenge was or wasn't completed"
 }}
+
+It is mandatory that you respond only using the JSON format above,
+nothing else. Don't include any other words or characters,
+your output must be only JSON without any formatting prefix or suffix.
+This result should be perfectly parsable by a JSON parser without errors.
 """
 
-            ai_response = gl.exec_prompt(prompt)
-            import json
-            return json.loads(ai_response)
+            result = gl.nondet.exec_prompt(prompt).replace("```json", "").replace("```", "")
+            return json.loads(result)
 
-        # AI consensus on challenge completion
-        validation = gl.eq_principle_llm_call(check_challenge)
+        validation = gl.eq_principle.strict_eq(ai_validate_challenge)
 
-        # Award bonus XP if completed
-        if validation['completed'] and validation['confidence'] > 0.8:
-            bonus_xp = 100  # Challenge completion bonus
-            self._award_bonus_xp(gl.msg_sender, bonus_xp)
-
-            return {
-                'success': True,
-                'completed': True,
-                'bonus_xp': bonus_xp,
-                'validation': validation
-            }
+        # Award bonus if completed
+        bonus_xp = 0
+        if validation.get('completed', False) and validation.get('confidence', 0) > 0.8:
+            bonus_xp = 100
+            player_stats = self._get_stats()
+            if gl.msg_sender in player_stats:
+                player_stats[gl.msg_sender]['total_xp'] = player_stats[gl.msg_sender]['total_xp'] + bonus_xp
+                self._save_stats(player_stats)
 
         return {
             'success': True,
-            'completed': False,
+            'completed': validation.get('completed', False),
+            'bonus_xp': bonus_xp,
             'validation': validation
         }
 
-    # ============================================
-    # CHEAT DETECTION
-    # ============================================
+    @gl.public.write
+    def flag_suspicious_score(self, game_id: str, accused: str, reason: str) -> str:
+        """Flag a suspicious score for community review"""
 
-    def flag_suspicious_score(self, game_id: str, accused_player: str, reason: str) -> str:
-        """
-        Flag a suspicious score for community review
-        Uses Optimistic Democracy for dispute resolution
-        """
+        disputes = self._get_disputes()
+        sessions = self._get_sessions()
 
-        dispute_id = f"dispute_{len(self.disputes)}"
+        dispute_id = f"dispute_{len(disputes)}"
 
-        if game_id not in self.game_sessions:
-            return "Invalid game ID"
+        if game_id not in sessions:
+            return "Invalid game"
 
-        session = self.game_sessions[game_id]
+        session = sessions[game_id]
+        if accused not in session['results']:
+            return "Player not found"
 
-        if accused_player not in session['results']:
-            return "Player not found in game results"
+        accused_stats = session['results'][accused]['stats']
+        accused_accuracy = accused_stats.get('accuracy', 0)
+        accused_score = accused_stats.get('score', 0)
 
-        # Get accused player's stats
-        accused_stats = session['results'][accused_player]
+        def ai_analyze_cheating() -> typing.Any:
+            """AI analyzes gameplay for cheating"""
 
-        # AI analyzes if suspicious
-        def analyze_for_cheating():
-            prompt = f"""
-Analyze this gameplay data for signs of cheating or bot usage:
+            prompt = f"""Analyze this gameplay data for signs of cheating or bot usage:
 
-Player Stats:
-- Accuracy: {accused_stats['stats']['accuracy']}%
-- Actions Per Second: {accused_stats['stats'].get('actions_per_second', 0)}
-- Score: {accused_stats['stats']['score']}
-- Reaction Times: {accused_stats['stats'].get('reaction_times', [])}
+Player Statistics:
+- Accuracy: {accused_accuracy}%
+- Score: {accused_score}
 
 Accuser's Reason: "{reason}"
 
-Is this gameplay pattern suspicious?
-Consider: inhuman accuracy, impossible reaction times, bot-like patterns
+Is this gameplay pattern suspicious? Consider inhuman accuracy, impossible reaction times, bot-like patterns.
 
-Return ONLY valid JSON:
+Respond with the following JSON format:
 {{
-  "suspicious": true/false,
-  "confidence": 0.85,
-  "suspicion_level": "none/low/medium/high/extreme",
-  "reasoning": "Detailed analysis",
-  "recommendation": "allow/review/flag/ban"
+    "suspicious": false,
+    "confidence": 0.65,
+    "suspicion_level": "low",
+    "reasoning": "Detailed analysis of the gameplay",
+    "recommendation": "allow"
 }}
+
+It is mandatory that you respond only using the JSON format above,
+nothing else. Don't include any other words or characters,
+your output must be only JSON without any formatting prefix or suffix.
+This result should be perfectly parsable by a JSON parser without errors.
 """
 
-            ai_response = gl.exec_prompt(prompt)
-            import json
-            return json.loads(ai_response)
+            result = gl.nondet.exec_prompt(prompt).replace("```json", "").replace("```", "")
+            return json.loads(result)
 
-        # AI consensus on cheating
-        cheat_analysis = gl.eq_principle_llm_call(analyze_for_cheating)
+        cheat_analysis = gl.eq_principle.strict_eq(ai_analyze_cheating)
 
-        # Create dispute
-        self.disputes[dispute_id] = {
-            'id': dispute_id,
+        disputes[dispute_id] = {
             'game_id': game_id,
             'accuser': gl.msg_sender,
-            'accused': accused_player,
+            'accused': accused,
             'reason': reason,
-            'ai_analysis': cheat_analysis,
-            'votes': {},  # voter -> 'fair' or 'cheated'
-            'status': 'open',  # open, resolved
-            'resolution': None
+            'analysis': cheat_analysis,
+            'votes': {},
+            'status': 'open'
         }
 
-        # If AI has high confidence of cheating, auto-flag
-        if cheat_analysis['suspicious'] and cheat_analysis['confidence'] > 0.9:
-            self.disputes[dispute_id]['status'] = 'auto_flagged'
-
+        self._save_disputes(disputes)
         return dispute_id
 
+    @gl.public.write
     def vote_on_dispute(self, dispute_id: str, vote: str) -> bool:
-        """
-        Community votes on disputed scores
-        Implements Optimistic Democracy
-        """
-        if dispute_id not in self.disputes:
+        """Vote on dispute (fair/cheated)"""
+        disputes = self._get_disputes()
+
+        if dispute_id not in disputes:
             return False
 
-        dispute = self.disputes[dispute_id]
+        dispute = disputes[dispute_id]
 
         if dispute['status'] != 'open':
             return False
@@ -329,144 +333,59 @@ Return ONLY valid JSON:
         if vote not in ['fair', 'cheated']:
             return False
 
-        # Record vote
         dispute['votes'][gl.msg_sender] = vote
 
-        # Check if enough votes to resolve (e.g., 10 votes)
+        # Resolve if 10+ votes
         if len(dispute['votes']) >= 10:
-            self._resolve_dispute(dispute_id)
+            fair_count = sum(1 for v in dispute['votes'].values() if v == 'fair')
+            cheat_count = len(dispute['votes']) - fair_count
 
+            if cheat_count > fair_count:
+                # Invalidate score
+                sessions = self._get_sessions()
+                game_id = dispute['game_id']
+                accused = dispute['accused']
+                if accused in sessions[game_id]['results']:
+                    sessions[game_id]['results'][accused]['invalidated'] = True
+                self._save_sessions(sessions)
+
+                dispute['resolution'] = 'cheated'
+            else:
+                dispute['resolution'] = 'fair'
+
+            dispute['status'] = 'resolved'
+
+            # Reward correct voters with 25 XP
+            player_stats = self._get_stats()
+            for voter, v in dispute['votes'].items():
+                if v == dispute['resolution']:
+                    if voter in player_stats:
+                        player_stats[voter]['total_xp'] = player_stats[voter]['total_xp'] + 25
+            self._save_stats(player_stats)
+
+        self._save_disputes(disputes)
         return True
 
-    def _resolve_dispute(self, dispute_id: str):
-        """Resolve dispute based on majority vote"""
-        dispute = self.disputes[dispute_id]
-
-        fair_votes = sum(1 for v in dispute['votes'].values() if v == 'fair')
-        cheat_votes = len(dispute['votes']) - fair_votes
-
-        # Majority wins
-        if cheat_votes > fair_votes:
-            # Invalidate score
-            game_session = self.game_sessions[dispute['game_id']]
-            accused = dispute['accused']
-
-            if accused in game_session['results']:
-                game_session['results'][accused]['invalidated'] = True
-                game_session['results'][accused]['xp_earned'] = 0
-
-            dispute['resolution'] = 'cheated'
-        else:
-            dispute['resolution'] = 'fair'
-
-        dispute['status'] = 'resolved'
-
-        # Reward voters who voted with majority (incentivize honest voting)
-        majority_vote = dispute['resolution']
-        for voter, vote in dispute['votes'].items():
-            if vote == majority_vote:
-                self._award_bonus_xp(voter, 25)  # Reward for correct vote
-
-    # ============================================
-    # LEADERBOARD & STATS
-    # ============================================
-
-    def get_weekly_leaderboard(self) -> list:
-        """Get current week's top players"""
-        week_number = gl.block.number // 50400  # ~1 week in blocks
-
-        if week_number not in self.weekly_leaderboard:
-            return []
-
-        return self.weekly_leaderboard[week_number]
-
+    @gl.public.view
     def get_player_profile(self, player: str) -> dict:
-        """Get player's overall stats and XP"""
-        if player not in self.player_stats:
+        """Get player stats and total XP"""
+        stats = self._get_stats()
+        if player not in stats:
             return {'exists': False}
+        return stats[player]
 
-        return self.player_stats[player]
-
+    @gl.public.view
     def get_game_results(self, game_id: str) -> dict:
         """Get complete game results with AI evaluations"""
-        if game_id not in self.game_sessions:
+        sessions = self._get_sessions()
+        if game_id not in sessions:
             return {'error': 'Game not found'}
+        return sessions[game_id]
 
-        session = self.game_sessions[game_id]
-
-        # Sort players by score
-        sorted_results = sorted(
-            session['results'].items(),
-            key=lambda x: x[1]['stats']['score'],
-            reverse=True
-        )
-
-        return {
-            'game_id': game_id,
-            'room_name': session['room_name'],
-            'status': session['status'],
-            'results': sorted_results
-        }
-
-    # ============================================
-    # INTERNAL HELPERS
-    # ============================================
-
-    def _calculate_rank_bonus(self, game_id: str, player: str) -> int:
-        """Calculate XP bonus based on rank"""
-        session = self.game_sessions[game_id]
-
-        # Get all scores
-        scores = [(p, r['stats']['score']) for p, r in session['results'].items()]
-        scores.sort(key=lambda x: x[1], reverse=True)
-
-        # Find player rank
-        rank = next((i + 1 for i, (p, _) in enumerate(scores) if p == player), 0)
-
-        # Rank bonuses
-        if rank == 1:
-            return 200
-        elif rank == 2:
-            return 150
-        elif rank == 3:
-            return 100
-        elif rank <= 5:
-            return 50
-        else:
-            return 25
-
-    def _update_player_profile(self, player: str, game_stats: dict, xp_earned: int):
-        """Update player's cumulative stats"""
-        if player not in self.player_stats:
-            self.player_stats[player] = {
-                'address': player,
-                'total_xp': 0,
-                'games_played': 0,
-                'total_score': 0,
-                'best_score': 0,
-                'avg_accuracy': 0,
-                'total_asteroids': 0
-            }
-
-        profile = self.player_stats[player]
-        profile['total_xp'] += xp_earned
-        profile['games_played'] += 1
-        profile['total_score'] += game_stats['score']
-        profile['best_score'] = max(profile['best_score'], game_stats['score'])
-        profile['total_asteroids'] += game_stats.get('asteroids_destroyed', 0)
-
-        # Update weekly leaderboard
-        week_number = gl.block.number // 50400
-        if week_number not in self.weekly_leaderboard:
-            self.weekly_leaderboard[week_number] = []
-
-        self.weekly_leaderboard[week_number].append({
-            'player': player,
-            'xp': xp_earned,
-            'score': game_stats['score']
-        })
-
-    def _award_bonus_xp(self, player: str, amount: int):
-        """Award bonus XP to player"""
-        if player in self.player_stats:
-            self.player_stats[player]['total_xp'] += amount
+    @gl.public.view
+    def get_dispute(self, dispute_id: str) -> dict:
+        """Get dispute details"""
+        disputes = self._get_disputes()
+        if dispute_id not in disputes:
+            return {'error': 'Dispute not found'}
+        return disputes[dispute_id]
